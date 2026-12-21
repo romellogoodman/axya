@@ -19,7 +19,11 @@ export function LogPanel({ logs, onClose }) {
     <div className="log-panel">
       <div className="log-panel__header">
         <span className="log-panel__title">Log</span>
-        <button className="log-panel__close" onClick={onClose}>
+        <button
+          className="log-panel__close"
+          onClick={onClose}
+          aria-label="Close log"
+        >
           ×
         </button>
       </div>

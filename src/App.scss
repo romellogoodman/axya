@@ -6,15 +6,21 @@
   --color-border: #e8e6e3;
   --color-input-bg: #fafaf9;
   --color-text: #2d2d2d;
-  --color-text-muted: #9a9a9a;
+  // Muted text still has to be readable: 5:1 on the white sidebar.
+  --color-text-muted: #6b6b68;
   --color-text-light: #b8b8b8;
 
-  // Accent - teal
+  // Accent - teal. The bright teal is for marks (dots, bars); text and
+  // filled buttons use the strong shade, which white text can sit on.
   --color-accent: #00d1b2;
   --color-accent-hover: #00b89c;
+  --color-accent-strong: #08806e;
+  --color-accent-strong-hover: #066b5c;
   --color-accent-soft: #e6faf7;
-  --color-danger: #e07060;
-  --color-danger-hover: #c95a4b;
+  --color-warning: #8a5a00;
+  --color-warning-soft: #fdf3dc;
+  --color-danger: #c4493a;
+  --color-danger-hover: #a83c2f;
   --color-danger-soft: #fbece9;
   --color-success: #6bb07a;
 
@@ -35,7 +41,7 @@
   --space-6: 24px;
 
   // Layout
-  --sidebar-width: 280px;
+  --sidebar-width: 304px;
   --radius: 6px;
 
   // Mono
@@ -50,6 +56,17 @@ body {
 
 * {
   box-sizing: border-box;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: 2px;
+}
+
+p,
+dl,
+dd {
+  margin: 0;
 }
 
 #root {
@@ -81,7 +98,8 @@ body {
     border-radius: var(--radius);
     font-size: var(--font-size-sm);
     color: var(--color-danger-hover);
-    z-index: 100;
+    z-index: 300;
+    max-width: min(480px, calc(100vw - 2 * var(--space-4)));
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   }
 
@@ -106,11 +124,20 @@ body {
     overflow: hidden;
   }
 
+  // The panels scroll; the plot controls stay in view below them.
   &__sidebar {
     width: var(--sidebar-width);
     max-width: 100%;
     height: 100vh;
     background: var(--color-surface);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+  }
+
+  &__panels {
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
     padding: var(--space-5);
     display: flex;
@@ -141,6 +168,90 @@ body {
     letter-spacing: 0.08em;
     color: var(--color-text-muted);
   }
+
+  &__note {
+    font-size: var(--font-size-xs);
+    line-height: 1.45;
+    color: var(--color-text-muted);
+
+    code {
+      font-family: var(--font-mono);
+    }
+
+    &--warning {
+      padding: var(--space-2) var(--space-3);
+      border-radius: var(--radius);
+      background: var(--color-warning-soft);
+      color: var(--color-warning);
+    }
+  }
+}
+
+// Notice: a message the user should read before acting.
+.notice {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--color-bg);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+
+  &--warning {
+    background: var(--color-warning-soft);
+    color: var(--color-warning);
+  }
+
+  &--error {
+    background: var(--color-danger-soft);
+    color: var(--color-danger-hover);
+  }
+
+  .link-button {
+    margin-left: var(--space-2);
+  }
+}
+
+// Label / value rows
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
+
+  &__row {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+
+    dt {
+      color: var(--color-text-muted);
+      flex-shrink: 0;
+    }
+
+    dd {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+}
+
+.link-button {
+  padding: 0;
+  font: inherit;
+  font-weight: 500;
+  color: var(--color-accent-strong);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:disabled {
+    color: var(--color-text-muted);
+    text-decoration: none;
+    cursor: default;
+  }
 }
 
 // Status badge
@@ -167,14 +278,14 @@ body {
 
   &__progress {
     font-size: var(--font-size-xs);
-    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
   }
 
   &--idle &__dot {
     background: var(--color-text-light);
   }
   &--plotting {
-    color: var(--color-accent-hover);
+    color: var(--color-accent-strong);
     background: var(--color-accent-soft);
     .status-badge__dot {
       background: var(--color-accent);
@@ -205,42 +316,38 @@ body {
   }
 }
 
-// Connection indicator
-.connection-dot {
+// Plotter connection line
+.connection {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
   font-size: var(--font-size-xs);
+  line-height: 1.45;
+  color: var(--color-text-muted);
 
-  &::before {
+  &__text::before {
     content: "";
+    display: inline-block;
     width: 6px;
     height: 6px;
+    margin-right: var(--space-2);
     border-radius: 50%;
-    flex-shrink: 0;
+    background: var(--color-text-light);
+    vertical-align: middle;
   }
 
-  &--on {
-    color: var(--color-success);
-    &::before {
-      background: var(--color-success);
-    }
+  &--on &__text::before {
+    background: var(--color-success);
   }
 
   &--off {
-    color: var(--color-danger);
-    &::before {
-      background: var(--color-danger);
-    }
+    color: var(--color-danger-hover);
   }
-}
 
-// Summary pill
-.summary-pill {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-muted);
-  padding: var(--space-1) 0;
+  &--off &__text::before {
+    background: var(--color-danger);
+  }
 }
 
 // File select button
@@ -300,28 +407,14 @@ body {
       background: var(--color-border);
     }
 
+    &:disabled {
+      cursor: not-allowed;
+      opacity: 0.5;
+    }
+
     &--active {
       background: var(--color-accent-soft);
-      color: var(--color-accent-hover);
-    }
-  }
-}
-
-// Estimate
-.estimate {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  font-size: var(--font-size-xs);
-
-  &__row {
-    display: flex;
-    justify-content: space-between;
-    color: var(--color-text-muted);
-
-    strong {
-      color: var(--color-text);
-      font-weight: 500;
+      color: var(--color-accent-strong);
     }
   }
 }
@@ -348,11 +441,11 @@ body {
   }
 
   &--primary {
-    background: var(--color-accent);
+    background: var(--color-accent-strong);
     color: white;
 
     &:hover:not(:disabled) {
-      background: var(--color-accent-hover);
+      background: var(--color-accent-strong-hover);
     }
   }
 
@@ -400,9 +493,15 @@ body {
   flex-direction: column;
   gap: var(--space-1);
 
-  label {
+  label,
+  &__label {
     font-size: var(--font-size-xs);
     color: var(--color-text-muted);
+  }
+
+  &__error {
+    font-size: var(--font-size-xs);
+    color: var(--color-danger-hover);
   }
 
   &--checkbox {
@@ -417,7 +516,8 @@ body {
       accent-color: var(--color-accent);
     }
 
-    label {
+    label,
+    .form-group__label {
       color: var(--color-text);
     }
   }
@@ -433,9 +533,11 @@ body {
   border: none;
   border-radius: var(--radius);
 
-  &:focus {
-    outline: none;
-    box-shadow: 0 0 0 2px var(--color-accent-soft);
+  min-width: 0;
+  width: 100%;
+
+  &--invalid {
+    box-shadow: 0 0 0 2px var(--color-danger);
   }
 }
 
@@ -461,9 +563,52 @@ body {
   position: relative;
 
   &__canvas {
+    position: absolute;
+    inset: 0;
     display: block;
     width: 100%;
     height: 100%;
+
+    &--overlay {
+      pointer-events: none;
+    }
+  }
+
+  // Where the pen is. Positioned with a transform from the top left.
+  &__pen {
+    position: absolute;
+    top: -6px;
+    left: -6px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--color-accent);
+    border: 2px solid white;
+    box-shadow: 0 0 0 1px var(--color-accent-strong);
+    pointer-events: none;
+    transition: transform 0.2s linear;
+  }
+
+  &__caption {
+    position: absolute;
+    left: var(--space-4);
+    bottom: var(--space-3);
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+    pointer-events: none;
+  }
+
+  &__note {
+    position: absolute;
+    top: var(--space-4);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius);
+    background: var(--color-surface);
+    font-size: var(--font-size-sm);
+    color: var(--color-text-muted);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
   }
 
   &__empty {
@@ -477,12 +622,7 @@ body {
     color: var(--color-text-muted);
   }
 
-  &__empty-icon {
-    color: var(--color-text-light);
-  }
-
   &__empty-text {
-    margin: 0;
     font-size: var(--font-size-base);
   }
 
@@ -496,27 +636,12 @@ body {
     border: 2px dashed var(--color-accent);
     border-radius: var(--radius);
     font-size: var(--font-size-base);
-    color: var(--color-accent);
+    color: var(--color-accent-strong);
     pointer-events: none;
   }
 
   &--dragging {
     background: var(--color-surface);
-  }
-
-  &__progress {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 3px;
-    background: var(--color-border);
-  }
-
-  &__progress-bar {
-    height: 100%;
-    background: var(--color-accent);
-    transition: width 0.3s ease-out;
   }
 }
 
@@ -543,6 +668,11 @@ body {
 
     &--wide {
       max-width: 720px;
+    }
+
+    // Focused when it opens so the keyboard starts inside it; no ring needed.
+    &:focus {
+      outline: none;
     }
   }
 
@@ -610,10 +740,9 @@ body {
   &__item {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--space-2);
     padding: var(--space-2);
     border-radius: var(--radius);
-    cursor: pointer;
 
     &:hover {
       background: var(--color-bg);
@@ -622,6 +751,21 @@ body {
     &--selected {
       background: var(--color-accent-soft);
     }
+  }
+
+  &__pick {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: none;
+    border: none;
+    cursor: pointer;
   }
 
   &__thumb {
@@ -646,6 +790,8 @@ body {
   &__info {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   &__name {
@@ -669,8 +815,13 @@ body {
     padding: var(--space-1);
     line-height: 1;
 
-    &:hover {
+    &:hover:not(:disabled) {
       color: var(--color-danger);
+    }
+
+    &:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
     }
   }
 }
@@ -709,7 +860,23 @@ body {
 
     &--home {
       background: var(--color-accent-soft);
-      color: var(--color-accent-hover);
+      color: var(--color-accent-strong);
+    }
+  }
+
+  &__steps {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+
+    .layer-chips__chip {
+      flex-shrink: 0;
+      max-width: none;
+      padding: var(--space-2) var(--space-3);
+    }
+
+    .input {
+      flex: 1;
     }
   }
 }
@@ -830,32 +997,77 @@ body {
   }
 }
 
-// Stats bar
-.stats-bar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2) var(--space-4);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-
-  &__item {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-}
-
-// Plot controls
+// Plot controls: pinned to the bottom of the sidebar
 .plot-controls {
-  margin-top: auto;
-  padding-top: var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  border-top: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 
   .button {
     width: 100%;
+  }
+
+  .button--primary {
+    padding-block: var(--space-3);
+  }
+
+  &__hint {
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+    text-align: center;
+  }
+}
+
+.plot-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-1);
+
+  &__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+
+  &__title {
+    font-size: 22px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__file {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+  }
+
+  &__track {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--color-border);
+    overflow: hidden;
+  }
+
+  &__bar {
+    height: 100%;
+    background: var(--color-accent);
+    transition: width 0.3s ease-out;
+  }
+
+  &__times {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-muted);
   }
 }
 
@@ -886,11 +1098,19 @@ body {
 
     &__sidebar {
       width: 100%;
-      max-height: 40vh;
+      height: auto;
+      max-height: 55vh;
     }
   }
 
   .preview {
     min-height: 300px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
   }
 }

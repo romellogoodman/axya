@@ -23,12 +23,33 @@ export function stripPlotDataFile(filePath) {
   fs.writeFileSync(filePath, stripPlotDataText(text));
 }
 
-/** Pen-down distance (mm) at which a file was paused, or null. */
-export function pausedAtMm(svgText) {
+/**
+ * The text a fresh plot of this file would run on: the file as it is, or
+ * with resume data removed. Plans are cached by this text, so the UI's
+ * preview and the plot that follows it must derive it the same way.
+ */
+export function plannableText(svgText) {
+  return svgText.includes("plotdata") ? stripPlotDataText(svgText) : svgText;
+}
+
+/**
+ * Where a file was paused: pen-down distance in mm, and the layer being
+ * plotted (null for all layers). Null if the file holds no paused plot.
+ */
+export function pausedAt(svgText) {
+  if (!svgText.includes("plotdata")) return null;
   const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
   const resume = new ResumeStatus();
   resume.readFromSvg(doc.documentElement);
-  return resume.read && resume.old.pause_dist >= 0
-    ? resume.old.pause_dist * 25.4
-    : null;
+  if (!resume.read || !(resume.old.pause_dist >= 0)) return null;
+  const layer = Number(resume.old.layer);
+  return {
+    mm: resume.old.pause_dist * 25.4,
+    layer: Number.isInteger(layer) && layer >= 0 ? layer : null,
+  };
+}
+
+/** Pen-down distance (mm) at which a file was paused, or null. */
+export function pausedAtMm(svgText) {
+  return pausedAt(svgText)?.mm ?? null;
 }

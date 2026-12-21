@@ -10,6 +10,7 @@ function formatBytes(n) {
 export function FileLibrary({
   files,
   selectedFile,
+  busyFile,
   onSelect,
   onUpload,
   onDelete,
@@ -18,7 +19,7 @@ export function FileLibrary({
   const fileInputRef = useRef(null);
 
   return (
-    <Modal title="File Library" onClose={onClose} wide>
+    <Modal title="File library" onClose={onClose} wide>
       <div className="file-library">
         <div className="file-library__toolbar">
           <button
@@ -52,26 +53,37 @@ export function FileLibrary({
                 className={`file-library__item ${
                   f.name === selectedFile ? "file-library__item--selected" : ""
                 }`}
-                onClick={() => onSelect(f.name)}
               >
-                <div className="file-library__thumb">
-                  <img
-                    src={`/api/files/${encodeURIComponent(f.name)}`}
-                    alt=""
-                  />
-                </div>
-                <div className="file-library__info">
-                  <div className="file-library__name">{f.name}</div>
-                  <div className="file-library__meta">
-                    {formatBytes(f.size)} ·{" "}
-                    {new Date(f.mtime).toLocaleDateString()}
-                  </div>
-                </div>
+                <button
+                  className="file-library__pick"
+                  onClick={() => onSelect(f.name)}
+                >
+                  <span className="file-library__thumb">
+                    <img
+                      src={`/api/files/${encodeURIComponent(f.name)}`}
+                      alt=""
+                      loading="lazy"
+                    />
+                  </span>
+                  <span className="file-library__info">
+                    <span className="file-library__name">{f.name}</span>
+                    <span className="file-library__meta">
+                      {formatBytes(f.size)} ·{" "}
+                      {new Date(f.mtime).toLocaleDateString()}
+                      {f.name === busyFile ? " · plotting" : ""}
+                    </span>
+                  </span>
+                </button>
                 <button
                   className="file-library__delete"
-                  title="Delete"
-                  onClick={(e) => {
-                    e.stopPropagation();
+                  title={
+                    f.name === busyFile
+                      ? "This file is being plotted"
+                      : `Delete ${f.name}`
+                  }
+                  aria-label={`Delete ${f.name}`}
+                  disabled={f.name === busyFile}
+                  onClick={() => {
                     if (confirm(`Delete ${f.name}?`)) onDelete(f.name);
                   }}
                 >

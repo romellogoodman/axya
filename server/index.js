@@ -1,36 +1,54 @@
 /**
- * axya backend — Express server that drives the `nextdraw` CLI.
+ * axya backend — Express server over PlotterManager (server/plotter.js).
  *
  * Routes under /api:
  *   GET  /status, /events (SSE), /logs
  *   GET  /files, /files/:name, /files/:name/layers
  *   POST /upload, DELETE /files/:name
- *   POST /plot, /pause, /resume, /stop, /home
+ *   GET  /plan/:name, /estimate/:name
+ *   POST /plot, /pause, /resume, /stop, /home, /connect, /dismiss
  *   POST /pen/:dir, /jog
- *   GET  /estimate/:name
  *   GET/POST /config
+ *
+ * When a production build exists (dist/), it is served from the same port.
  */
 
 import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { extractLayers } from "./layers.js";
+import { Planner } from "./planner.js";
 import { PlotterManager } from "./plotter.js";
 import { readConfigFile } from "./configFile.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const DB_DIR = path.join(ROOT, "db");
-const UPLOADS_DIR = path.join(DB_DIR, "uploads");
-const CONFIG_PATH = path.join(DB_DIR, "nextdraw.conf.py");
+// AXYA_UPLOADS_DIR / AXYA_CONFIG point the server at other data (tests, the
+// simulator); by default both live in db/.
+const UPLOADS_DIR =
+  process.env.AXYA_UPLOADS_DIR || path.join(DB_DIR, "uploads");
+const CONFIG_PATH =
+  process.env.AXYA_CONFIG || path.join(DB_DIR, "nextdraw.conf.py");
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const PORT = process.env.AXYA_PORT || 4000;
 
+// AXYA_DRIVER=sim: a simulated plotter, loaded only when asked for.
+const simulated = process.env.AXYA_DRIVER === "sim";
+const planner = new Planner({ configPath: CONFIG_PATH });
 const plotter = new PlotterManager({
   configPath: CONFIG_PATH,
   uploadsDir: UPLOADS_DIR,
+  planner,
+  driver: simulated
+    ? (await import("./drivers/sim.js")).createSimDriver({
+        configPath: CONFIG_PATH,
+        planner,
+      })
+    : undefined,
 });
 
 const app = express();
@@ -105,30 +123,17 @@ function listFiles() {
     .sort((a, b) => b.mtime - a.mtime);
 }
 
-// Inkscape layer enumeration: <g inkscape:groupmode="layer" inkscape:label="N - name">
-const LAYER_RE =
-  /<g\b[^>]*inkscape:groupmode\s*=\s*["']layer["'][^>]*inkscape:label\s*=\s*["']([^"']+)["']/gi;
-
-function extractLayers(svgString) {
-  const layers = [];
-  let m;
-  while ((m = LAYER_RE.exec(svgString))) {
-    const label = m[1];
-    const numMatch = label.match(/^\s*(\d+)/);
-    layers.push({
-      label,
-      number: numMatch ? Number(numMatch[1]) : null,
-    });
-  }
-  return layers;
-}
-
 function wrap(fn) {
   return async (req, res) => {
     try {
       const result = await fn(req, res);
       if (result !== undefined && !res.headersSent) res.json(result);
     } catch (err) {
+      if (res.headersSent) return;
+      // A preview the UI has already moved on from is not worth a log line.
+      if (/^Superseded/.test(err.message)) {
+        return res.status(409).json({ error: err.message });
+      }
       plotter.log(err.message, "error");
       res.status(400).json({ error: err.message });
     }
@@ -204,6 +209,9 @@ app.delete(
   "/api/files/:name",
   wrap((req) => {
     const p = safeUploadPath(req.params.name);
+    if (plotter.inUse(req.params.name)) {
+      throw new Error("That file is being plotted; stop the plot first");
+    }
     fs.unlinkSync(p);
     plotter.log(`Deleted ${req.params.name}`);
     return { ok: true };
@@ -236,9 +244,11 @@ app.post(
   "/api/pause",
   wrap(() => (plotter.pause(), plotter.status()))
 );
+// Resumes the paused plot, or `file` if it holds a resume point (after a
+// server restart, a lost connection or a power cut).
 app.post(
   "/api/resume",
-  wrap(() => (plotter.resume(), plotter.status()))
+  wrap((req) => (plotter.resume(req.body?.file || undefined), plotter.status()))
 );
 app.post(
   "/api/stop",
@@ -247,6 +257,17 @@ app.post(
 app.post(
   "/api/home",
   wrap(async () => (await plotter.home(), plotter.status()))
+);
+
+// Find the plotter and check its power supply; moves nothing.
+app.post(
+  "/api/connect",
+  wrap(async () => (await plotter.checkConnection(), plotter.status()))
+);
+// Acknowledge an error, keeping any resume point.
+app.post(
+  "/api/dismiss",
+  wrap(() => (plotter.clearError(), plotter.status()))
 );
 
 app.post(
@@ -266,12 +287,25 @@ app.post(
   })
 );
 
+function layerParam(req) {
+  if (req.query.layer == null || req.query.layer === "") return null;
+  const layer = Number(req.query.layer);
+  if (!Number.isInteger(layer)) throw new Error("layer must be an integer");
+  return layer;
+}
+
+// What a plot of this file would do: paths in machine coordinates (mm),
+// time, distances, warnings, and the file's resume point if it has one.
+app.get(
+  "/api/plan/:name",
+  wrap((req) =>
+    plotter.plan(req.params.name, layerParam(req), { background: true })
+  )
+);
+
 app.get(
   "/api/estimate/:name",
-  wrap((req) => {
-    const layer = req.query.layer != null ? Number(req.query.layer) : null;
-    return plotter.estimate(req.params.name, layer);
-  })
+  wrap((req) => plotter.estimate(req.params.name, layerParam(req)))
 );
 
 // ---- config ----
@@ -339,6 +373,33 @@ app.post(
   })
 );
 
-app.listen(PORT, "127.0.0.1", () => {
+// ---- built UI ----
+// `npm start` builds the UI into dist/ and serves it here, so the tool runs
+// as one process on one port. `npm run dev` uses the Vite server instead.
+const DIST_DIR = path.join(ROOT, "dist");
+if (fs.existsSync(path.join(DIST_DIR, "index.html"))) {
+  app.use(express.static(DIST_DIR));
+}
+
+const server = app.listen(PORT, "127.0.0.1", () => {
   console.log(`axya backend listening on http://127.0.0.1:${PORT}`);
 });
+
+// ---- shutdown ----
+// Ctrl-C mid-plot must not leave the pen down and the motors mid-move with
+// nothing listening: pause the plot (which saves a resume point), then exit.
+// A second signal exits at once.
+let stopping = false;
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, async () => {
+    if (stopping) process.exit(1);
+    stopping = true;
+    if (plotter.state === "plotting") {
+      console.log("Pausing the plot before exit (Ctrl-C again to force)…");
+    }
+    const clean = await plotter.shutdown();
+    server.close();
+    server.closeAllConnections();
+    process.exit(clean ? 0 : 1);
+  });
+}

@@ -35,6 +35,8 @@ import { Dec } from "./decimal20.ts";
 /** One full step in accumulator units (2^31). */
 export const EBB_ACCUMULATOR_MAX = 2147483648;
 const ACC_MAX_BIG = 2147483648n;
+/** Below this, integer arithmetic in doubles is exact (2^52, with margin). */
+const FAST_PATH_LIMIT = 2 ** 52;
 
 /** Python's round() on a float: nearest integer, ties to even. */
 export function roundHalfEven(x: number): number {
@@ -83,6 +85,41 @@ export function moveDistT3(
     }
   } else {
     start = trunc(accum);
+  }
+
+  // Fast path: the same polynomial as below, as exact integers in doubles.
+  // `six` is six times the exact (unrounded) final accumulator, by Horner's
+  // rule; `bound` limits the magnitude of every intermediate.
+  //
+  // The Decimal evaluation below rounds each of its ~11 results to 20
+  // significant digits, so it differs from the exact value by less than
+  // 11 * 0.5e-19 * bound / 6 < 1e-3. The exact value is a multiple of 1/6, so
+  // unless it sits exactly on a half, both round to the same integer. On an
+  // exact half the Decimal result decides: it is exact when jerk is a
+  // multiple of 3 (accel/2 and jerk/6 then have one decimal place and nothing
+  // is ever rounded), and otherwise the slow path runs.
+  if (time > 0) {
+    const sixRate =
+      6 * rate + 3 * accel - 6 * halfAccel + 6 * jerkOverSix - jerk;
+    const bound =
+      ((Math.abs(jerk) * time + 3 * Math.abs(accel)) * time +
+        Math.abs(sixRate)) *
+        time +
+      6 * Math.abs(start);
+    if (bound < FAST_PATH_LIMIT) {
+      const six =
+        ((jerk * time + 3 * accel) * time + sixRate) * time + 6 * start;
+      const rem = six % 6;
+      if (jerk % 3 === 0 || (rem !== 3 && rem !== -3)) {
+        // Decimal.quantize(1, ROUND_HALF_UP): halves round away from zero.
+        let rounded = (six - rem) / 6;
+        if (rem >= 3) rounded += 1;
+        else if (rem <= -3) rounded -= 1;
+        if (rounded === 0) return [0, 0];
+        const pos = Math.floor(rounded / EBB_ACCUMULATOR_MAX);
+        return [pos, rounded - EBB_ACCUMULATOR_MAX * pos];
+      }
+    }
   }
 
   const rateD = Dec.of(rate);

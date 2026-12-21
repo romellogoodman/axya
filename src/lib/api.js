@@ -3,10 +3,18 @@
  */
 
 async function request(path, opts = {}) {
-  const res = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...opts.headers },
-    ...opts,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      headers: { "Content-Type": "application/json", ...opts.headers },
+      ...opts,
+    });
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    throw new Error("Can't reach the axya server. Is it still running?", {
+      cause: err,
+    });
+  }
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
     try {
@@ -15,7 +23,9 @@ async function request(path, opts = {}) {
     } catch {
       // ignore
     }
-    throw new Error(msg);
+    const error = new Error(msg);
+    error.status = res.status;
+    throw error;
   }
   const ct = res.headers.get("content-type") || "";
   return ct.includes("application/json") ? res.json() : res.text();
@@ -45,15 +55,25 @@ export const api = {
       body: JSON.stringify({ file, layer }),
     }),
   pause: () => request("/api/pause", { method: "POST" }),
-  resume: () => request("/api/resume", { method: "POST" }),
+  /** Resume the paused plot, or `file` if it holds a resume point. */
+  resume: (file) =>
+    request("/api/resume", {
+      method: "POST",
+      body: JSON.stringify(file ? { file } : {}),
+    }),
   stop: () => request("/api/stop", { method: "POST" }),
   home: () => request("/api/home", { method: "POST" }),
+  /** Find the plotter and check its power; moves nothing. */
+  connect: () => request("/api/connect", { method: "POST" }),
+  /** Acknowledge a plot error, keeping any resume point. */
+  dismiss: () => request("/api/dismiss", { method: "POST" }),
   pen: (dir) => request(`/api/pen/${dir}`, { method: "POST" }),
   jog: (dx, dy) =>
     request("/api/jog", { method: "POST", body: JSON.stringify({ dx, dy }) }),
-  estimate: (name, layer) => {
+  /** What plotting this file would do: paths (mm), time, distances, warnings. */
+  plan: (name, layer, signal) => {
     const q = layer != null ? `?layer=${layer}` : "";
-    return request(`/api/estimate/${encodeURIComponent(name)}${q}`);
+    return request(`/api/plan/${encodeURIComponent(name)}${q}`, { signal });
   },
 
   config: () => request("/api/config"),
@@ -84,7 +104,7 @@ export function subscribeStatus(onStatus, onConnectionChange) {
     es.onerror = () => {
       onConnectionChange?.(false);
       es.close();
-      reconnectTimer = setTimeout(connect, 3000);
+      reconnectTimer = setTimeout(connect, 2000);
     };
   };
   connect();

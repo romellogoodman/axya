@@ -12,20 +12,20 @@ Axya runs a small Node server alongside a React frontend. The server drives your
 ## Features
 
 - **File library** — upload and manage SVGs, they persist on disk
-- **Canvas preview** — see paths against your plotter's travel area before committing
+- **True preview** — the driver's own plan drawn on the plotter's bed: position, rotation, clipping and path order as they will be plotted, with warnings for anything that won't plot
 - **Inkscape layer mode** — plot one numbered layer at a time for multi-pen work
-- **Pause / Resume** — from the UI or the plotter's pause button; survives a page reload because `nextdraw` saves state into the SVG
-- **Stop & Home** — cancel cleanly and return the carriage
+- **Pause / Resume** — from the UI or the plotter's pause button; survives a page reload, a server restart or a lost connection because the position is saved into the SVG
+- **Safe stops** — Ctrl-C on the server pauses the plot first; ending a plot takes two clicks
 - **Manual XY jog + pen up/down** — align your pen before plotting
-- **Time estimate** — duration and travel distance before you commit
-- **Live progress + ETA** — elapsed, percentage, time remaining
+- **Time estimate** — duration and distance as soon as a file is selected
+- **Live progress + ETA** — drawn paths inked on the preview, a pen marker, percentage, time remaining and finish time
 - **Web Notifications** — get pinged when a plot completes, pauses, or errors
 - **Full config UI** — model, pen positions, speeds, path reordering, random start, hidden-line removal, copies
 - **Command log panel** — see every `nextdraw` invocation and its output
 
 ## Prerequisites
 
-### 1. Node.js 20.19+ (or 22.12+)
+### 1. Node.js 22.18 or newer
 
 ### 2. EBB firmware 3.0.2 or newer
 
@@ -50,15 +50,17 @@ The `nextdraw` CLI supports **both** product lines: AxiDraw models 1–7 (V2/V3,
 
 ```bash
 npm install
-npm run dev
+npm start
 ```
 
-This starts both the backend (port 4000) and the Vite dev server (port 8080) and opens a browser. Plug in your plotter, open **Configure** to pick your model, drop an SVG onto the preview, and hit **Plot**.
+This builds the UI and serves it with the backend at http://localhost:4000. Plug in your plotter, press **Check** to confirm it is found, open **Configure** to pick your model, drop an SVG onto the preview, and hit **Plot**.
+
+For development, `npm run dev` runs the backend (port 4000) beside a Vite dev server (port 8080) with hot reload. To try the UI with no plotter, `AXYA_DRIVER=sim npm start` runs a simulated one.
 
 ## How it works
 
 ```
-Browser (React) ──REST+SSE──▶ Node/Express ──spawn──▶ nextdraw CLI ──USB──▶ plotter
+Browser (React) ──REST+SSE──▶ Node/Express ──native driver──USB──▶ plotter
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.

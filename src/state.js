@@ -2,7 +2,7 @@
  * App state: initial shape, reducer, localStorage persistence.
  */
 
-import { PAPER_SIZES } from "./lib/svg.js";
+import { PAPER_SIZES } from "./lib/models.js";
 
 export const PERSISTED_KEYS = [
   "selectedFile",
@@ -23,19 +23,22 @@ function loadPersisted() {
 }
 
 export const initialState = {
-  // Server connection
-  serverConnected: false,
+  // Server connection: null until the first attempt settles
+  serverConnected: null,
 
   // Plotter status (mirrors backend PlotterManager.status())
   status: {
     state: "idle", // idle | plotting | paused | error
     currentFile: null,
     currentLayer: null,
-    progress: 0,
+    progress: 0, // whole percent of pen-down distance
+    downMm: 0, // pen-down distance drawn so far
+    phase: null, // while plotting: "planning" | "plotting"
+    busy: false, // a manual command (pen, jog, home, connect) is running
     startedAt: null,
     error: null,
     canHome: false,
-    driver: null, // "native" or "cli"
+    driver: null, // "native", "cli" or "sim"
     machine: null, // { firmware, nickname } (native driver)
     logVersion: 0,
     connected: null, // null=unknown, true=connected, false=no device
@@ -47,16 +50,15 @@ export const initialState = {
   selectedLayer: null,
 
   // Selected-file derived data (fetched on selection)
-  paths: null,
-  svgWidthMm: 0,
-  svgHeightMm: 0,
   layers: [],
+  // The server's plan for the selected file and layer (GET /api/plan): what
+  // a plot would draw, how long it takes, warnings, and any resume point.
+  plan: null,
+  planLoading: false,
+  planError: null,
 
   // Config (nextdraw.conf.py contents)
   config: null,
-
-  // Estimate for current file/layer
-  estimate: null,
 
   // Log buffer (from /api/logs)
   logs: [],
@@ -93,30 +95,43 @@ export function reducer(state, action) {
         ...state,
         selectedFile: action.file,
         selectedLayer: null,
-        paths: null,
         layers: [],
-        estimate: null,
+        plan: null,
+        planError: null,
+        planLoading: action.file != null,
       };
 
-    case "SET_SVG":
+    case "PLAN_LOADING":
+      return { ...state, planLoading: true, planError: null };
+    case "SET_PLAN":
       return {
         ...state,
-        paths: action.paths,
-        svgWidthMm: action.widthMm,
-        svgHeightMm: action.heightMm,
+        plan: action.plan,
+        planLoading: false,
+        planError: null,
+      };
+    case "PLAN_ERROR":
+      return {
+        ...state,
+        plan: null,
+        planLoading: false,
+        planError: action.error,
       };
 
     case "SET_LAYERS":
       return { ...state, layers: action.layers };
 
     case "SELECT_LAYER":
-      return { ...state, selectedLayer: action.layer, estimate: null };
+      return {
+        ...state,
+        selectedLayer: action.layer,
+        plan: null,
+        planError: null,
+        planLoading: true,
+      };
 
     case "SET_CONFIG":
       return { ...state, config: action.config };
-
-    case "SET_ESTIMATE":
-      return { ...state, estimate: action.estimate };
 
     case "SET_LOGS":
       return { ...state, logs: action.logs };

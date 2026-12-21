@@ -6,30 +6,44 @@
  */
 
 import fs from "node:fs";
-import { readConfigFile } from "../configFile.js";
-import { defaultOptions, defaultParams } from "../driver/config.ts";
 import { serialPortProvider } from "../driver/ebb/serialPort.ts";
-import { formatFixed } from "../driver/pyfmt.ts";
 import { NextDraw } from "../driver/run/nextdraw.ts";
-import { formatHms } from "../driver/run/status.ts";
-import { stripPlotDataFile } from "../plotdata.js";
+import { Planner, readSettings } from "../planner.js";
+import { plannableText, stripPlotDataFile } from "../plotdata.js";
 import { tracingProvider } from "./trace.js";
-
-const OPTION_KEYS = new Set(Object.keys(defaultOptions(defaultParams())));
 
 /** nextdraw status codes (NextDraw.pause_check / serial_connect / homing). */
 const STATUS_ERRORS = {
-  101: { error: "No plotter connected", connected: false },
-  104: { error: "USB connection to the plotter was lost", connected: false },
-  105: { error: "The plotter lost power" },
-  106: { error: "Automatic homing failed" },
+  101: {
+    error: "No plotter connected. Check the USB cable and the power supply.",
+    connected: false,
+  },
+  104: {
+    error:
+      "USB connection to the plotter was lost. Reconnect it; the plot can be resumed.",
+    connected: false,
+  },
+  105: {
+    error:
+      "The plotter lost power. Restore power; the plot can be resumed after homing.",
+  },
+  106: {
+    error:
+      "Automatic homing failed: the limit switch was not found. Check that the carriage moves freely.",
+  },
 };
 
 export class NativeDriver {
   name = "native";
 
-  constructor({ configPath, ports = serialPortProvider, clock }) {
+  constructor({
+    configPath,
+    ports = serialPortProvider,
+    clock,
+    planner = null,
+  }) {
     this.configPath = configPath;
+    this.planner = planner ?? new Planner({ configPath });
     this.ports = process.env.AXYA_EBB_TRACE
       ? tracingProvider(ports, process.env.AXYA_EBB_TRACE)
       : ports;
@@ -38,20 +52,8 @@ export class NativeDriver {
     this.stopFlag = false;
   }
 
-  /** Split the config file into per-plot options and machine params, as nextdraw does. */
-  settings() {
-    const options = {};
-    const params = {};
-    for (const [key, value] of Object.entries(
-      readConfigFile(this.configPath)
-    )) {
-      (OPTION_KEYS.has(key) ? options : params)[key] = value;
-    }
-    return { options, params };
-  }
-
-  async run({ svg, options, hooks, onMove, pausable = true }) {
-    const settings = this.settings();
+  async run({ svg, options, hooks, onMove }) {
+    const settings = readSettings(this.configPath);
     const messages = [];
     const nd = new NextDraw({
       svg,
@@ -65,7 +67,7 @@ export class NativeDriver {
           if (line.trim()) hooks.log(line, "stdout");
         }
       },
-      pauseRequested: () => pausable && this.pauseFlag,
+      pauseRequested: () => this.pauseFlag,
       onMove,
     });
     try {
@@ -104,29 +106,33 @@ export class NativeDriver {
     this.pauseFlag = false;
     this.stopFlag = false;
 
-    // A preview run of the same plot gives the total travel for progress.
-    const preview = await this.run({
-      svg,
-      options: { ...plotOptions, preview: true },
-      hooks: { log: () => {} },
-      pausable: false,
-    });
-    const totalInch = preview.result.distance_total / 0.0254;
+    // Progress is pen-down distance drawn, out of the plan's total. The plan
+    // is of the whole document, so a resumed plot starts where it left off.
+    hooks.phase?.("planning");
+    const plan = await this.planner.plan(plannableText(svg), { layer });
+    if (this.stopFlag) {
+      this.stopFlag = false;
+      this.pauseFlag = false;
+      return { kind: "stopped" };
+    }
+    const copies = resume
+      ? 1
+      : Math.max(1, readSettings(this.configPath).options.copies ?? 1);
+    const totalInch = plan.downInch * copies;
 
+    hooks.phase?.("plotting");
     hooks.log(`native: ${mode} ${filePath}`, "cmd");
     const { result, text } = await this.run({
       svg,
       options: plotOptions,
       hooks,
       onMove: (run) => {
-        if (totalInch <= 0) return;
         const s = run.plot_status.stats;
-        const done =
-          s.down_travel_inch +
-          s.up_travel_inch +
-          s.down_travel_tot +
-          s.up_travel_tot;
-        hooks.progress(Math.min(99, Math.floor((100 * done) / totalInch)));
+        const done = s.down_travel_tot + s.down_travel_inch;
+        hooks.progress(
+          totalInch > 0 ? Math.min(1, done / totalInch) : 0,
+          s.down_travel_inch * 25.4
+        );
       },
     });
     if (result.output_svg) fs.writeFileSync(filePath, result.output_svg);
@@ -157,27 +163,5 @@ export class NativeDriver {
     hooks.log(`native: utility ${cmd}${dist != null ? ` ${dist}` : ""}`, "cmd");
     const { result, text } = await this.run({ options, hooks });
     return this.outcome(result.status_code, text);
-  }
-
-  /** Preview run; the same figures nextdraw's --report_time prints. */
-  async estimate(svgText, layer) {
-    const options =
-      layer != null
-        ? { mode: "layers", layer, preview: true }
-        : { preview: true };
-    const { nd, result } = await this.run({
-      svg: svgText,
-      options,
-      hooks: { log: () => {} },
-    });
-    const s = nd.plot_status.stats;
-    const draw = 0.0254 * s.down_travel_tot;
-    const travel = 0.0254 * s.up_travel_tot;
-    return {
-      time: formatHms(result.time_estimate),
-      drawDistance: `${formatFixed(draw, 3)} m`,
-      travelDistance: `${formatFixed(travel, 3)} m`,
-      totalDistance: `${formatFixed(draw + travel, 3)} m`,
-    };
   }
 }

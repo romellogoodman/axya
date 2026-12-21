@@ -112,6 +112,25 @@ test/
 | 9 | Hidden-line removal, Snap Colors, Hatch | **Hidden-line removal done.** `clipping.py` plus a TypeScript port of Clipper 6.4.2 (clipper-lib's Int128 and sort differ from pyclipper), with fused multiply-add where the arm64 pyclipper build uses it, libc++ `std::sort` tie order, and CPython set order; 5 hiding cases match end to end and ~1,000 clipping vectors match exactly. Snap Colors and Hatch (Inkscape helpers) not started |
 | 10 | **Hardware bring-up** (AxiDraw V3, NextDraw 2234) | Checklist: [HARDWARE_BRINGUP.md](HARDWARE_BRINGUP.md). Aids: firmware/nickname shown in the UI; `AXYA_EBB_TRACE=<file>` serial trace |
 
+### Performance (2026-12-21)
+
+Planning a drawing was dominated by `moveDistT3`, which nextdraw computes in Python `Decimal` at 20 digits. Two changes, neither of which alters a result:
+
+- `motion/decimal20.ts` gets its digit counts and powers of ten from tables, and no longer strips trailing zeros after every operation.
+- `moveDistT3` has an exact integer fast path. Six times the final accumulator is an integer; it is evaluated in doubles when every intermediate stays under 2^52. The Decimal evaluation can differ from that exact value by less than 1e-3, and the exact value is a multiple of 1/6, so both round to the same integer unless it sits exactly on a half. On an exact half, the Decimal path still decides (it is exact when jerk is a multiple of 3, and is run otherwise).
+
+Checked against the previous implementation: 12 million random `moveDistT3` calls identical under `Object.is`, 2.6 million random Decimal operations identical, and a hash of every move (position, accumulators, statistics) identical over 1.1 million moves on generated drawings across four handling modes, hidden-line removal and reordering off. The oracle suites are unchanged and pass.
+
+Planning time on an Apple Silicon Mac (single cold run each), for generated drawings of polylines and circles:
+
+| Drawing | Before | After (driver) | After (plan, no preview rendering) |
+|---|---|---|---|
+| 200 paths | 269 ms | 87 ms | 70 ms |
+| 2,000 paths | 2,381 ms | 520 ms | 389 ms |
+| 10,000 paths | 11,965 ms | 2,444 ms | 1,695 ms |
+
+Plans also moved to a worker thread and are cached (see [ARCHITECTURE.md](ARCHITECTURE.md#plans)), so a plot no longer plans its drawing twice before the pen moves, and the server stays responsive meanwhile. The plot itself still plans as it goes, in the main thread, as nextdraw does.
+
 ### Hardware bring-up
 
 Run each step with a hand on the power switch:

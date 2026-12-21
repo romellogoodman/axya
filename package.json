@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "start": "vite build && node server/index.js",
     "dev": "concurrently -n server,vite -c blue,green \"npm:server\" \"npm:client\"",
     "server": "node server/index.js",
     "client": "vite --port=8080 --open",
@@ -22,7 +23,6 @@
   "dependencies": {
     "@xmldom/xmldom": "^0.9.12",
     "express": "^5.2.1",
-    "flatten-svg": "^0.3.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "serialport": "^13.0.0"

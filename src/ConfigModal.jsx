@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Modal } from "./Modal.jsx";
-import { PLOTTER_MODELS } from "./lib/svg.js";
+import { PLOTTER_MODELS } from "./lib/models.js";
 
 /** Schema for the nextdraw.conf.py form. */
 const SCHEMA = [
@@ -58,11 +58,19 @@ const SCHEMA = [
         min: 1,
         max: 100,
       },
-      { key: "pen_delay_up", label: "Delay after raise (ms)", type: "number" },
+      {
+        key: "pen_delay_up",
+        label: "Delay after raise (ms)",
+        type: "number",
+        min: -1000,
+        max: 10000,
+      },
       {
         key: "pen_delay_down",
         label: "Delay after lower (ms)",
         type: "number",
+        min: -1000,
+        max: 10000,
       },
     ],
   },
@@ -129,21 +137,49 @@ const SCHEMA = [
   {
     group: "Copies",
     fields: [
-      { key: "copies", label: "Number of copies", type: "number", min: 1 },
+      {
+        key: "copies",
+        label: "Number of copies",
+        type: "number",
+        min: 1,
+        max: 9999,
+      },
       {
         key: "page_delay",
         label: "Delay between copies (s)",
         type: "number",
         min: 0,
+        max: 3600,
       },
     ],
   },
 ];
 
-export function ConfigModal({ config, onSave, onClose }) {
+const NUMBER_FIELDS = SCHEMA.flatMap((section) =>
+  section.fields.filter((f) => f.type === "number")
+);
+
+/** Why a number field's draft can't be saved, or null if it can. */
+function fieldError(f, value) {
+  if (value === "" || value == null) return "Enter a number";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "Enter a number";
+  if (f.min != null && n < f.min) return `At least ${f.min}`;
+  if (f.max != null && n > f.max) return `At most ${f.max}`;
+  return null;
+}
+
+export function ConfigModal({ config, plotting, onSave, onClose }) {
   const [draft, setDraft] = useState({ ...config });
 
   const set = (key, value) => setDraft((d) => ({ ...d, [key]: value }));
+  const invalid = NUMBER_FIELDS.some((f) => fieldError(f, draft[f.key]));
+
+  const save = () => {
+    const out = { ...draft };
+    for (const f of NUMBER_FIELDS) out[f.key] = Number(draft[f.key]);
+    onSave(out);
+  };
 
   const renderField = (f) => {
     const value = draft[f.key];
@@ -171,42 +207,52 @@ export function ConfigModal({ config, onSave, onClose }) {
         />
       );
     }
+    const error = fieldError(f, value);
     return (
-      <input
-        type="number"
-        className="input"
-        value={value ?? ""}
-        min={f.min}
-        max={f.max}
-        onChange={(e) => set(f.key, Number(e.target.value))}
-      />
+      <>
+        <input
+          type="number"
+          className={`input ${error ? "input--invalid" : ""}`}
+          value={value ?? ""}
+          min={f.min}
+          max={f.max}
+          aria-invalid={Boolean(error)}
+          onChange={(e) => set(f.key, e.target.value)}
+        />
+        {error && <span className="form-group__error">{error}</span>}
+      </>
     );
   };
 
   return (
-    <Modal title="Plotter Configuration" onClose={onClose} wide>
+    <Modal title="Plotter configuration" onClose={onClose} wide>
       <div className="config-modal">
+        {plotting && (
+          <p className="notice">
+            A plot is running. Changes apply from the next plot.
+          </p>
+        )}
         {SCHEMA.map((section) => (
           <div key={section.group} className="config-modal__section">
             <h3 className="config-modal__group">{section.group}</h3>
             <div className="config-modal__fields">
               {section.fields.map((f) => (
-                <div
+                <label
                   key={f.key}
                   className={`form-group ${f.type === "checkbox" ? "form-group--checkbox" : ""}`}
                 >
                   {f.type === "checkbox" ? (
                     <>
                       {renderField(f)}
-                      <label>{f.label}</label>
+                      <span className="form-group__label">{f.label}</span>
                     </>
                   ) : (
                     <>
-                      <label>{f.label}</label>
+                      <span className="form-group__label">{f.label}</span>
                       {renderField(f)}
                     </>
                   )}
-                </div>
+                </label>
               ))}
             </div>
           </div>
@@ -217,7 +263,8 @@ export function ConfigModal({ config, onSave, onClose }) {
           </button>
           <button
             className="button button--primary"
-            onClick={() => onSave(draft)}
+            onClick={save}
+            disabled={invalid}
           >
             Save
           </button>
